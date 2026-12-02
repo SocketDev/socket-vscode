@@ -11,7 +11,11 @@ export default defineConfig({
   },
   test: {
     setupFiles: [path.join(root, 'test/repo/vitest.setup.mts')],
-    include: ['test/repo/unit/**/*.test.mts'],
+    include: [
+      'test/repo/unit/**/*.test.mts',
+      'test/scripts/**/*.test.mts',
+      'test/.github/workflows/ci-gates.test.mts',
+    ],
     testTimeout: 15_000,
     hookTimeout: 15_000,
     pool: 'forks',
