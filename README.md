@@ -1,4 +1,6 @@
-# Socket Security Visual Studio Code Extension
+<!-- Use PNG for the header icon because vsce rejects SVG images from
+raw.githubusercontent.com when packaging for the VS Code Marketplace. -->
+# <img width="32" height="32" alt="Socket Security Visual Studio Code Extension" src="https://raw.githubusercontent.com/SocketDev/socket-vscode/68e75749a8a18cce0bba85e3936b3c34bc691497/assets/repo/socket-icon-brand-32.png"> Socket Security Visual Studio Code Extension
 
 [![Follow @SocketSecurity](https://img.shields.io/twitter/follow/SocketSecurity?style=social)](https://twitter.com/SocketSecurity)
 [![Follow @socket.dev on Bluesky](https://img.shields.io/badge/Follow-@socket.dev-1DA1F2?style=social&logo=bluesky)](https://bsky.app/profile/socket.dev)
