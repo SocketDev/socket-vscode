@@ -1,4 +1,4 @@
-import * as vscode from 'vscode'
+import { workspace, type Disposable, type ExtensionContext } from 'vscode'
 
 /**
  * @example
@@ -14,7 +14,7 @@ import * as vscode from 'vscode'
  *
  * @returns
  */
-export function activate(context: vscode.ExtensionContext) {
+export function activate(context: ExtensionContext) {
   type Callback = (data: unknown[]) => void
   type Listener = {
     sections: string[]
@@ -30,8 +30,8 @@ export function activate(context: vscode.ExtensionContext) {
         context.subscriptions.splice(i, 1)
       }
     }
-    onDidChangeConfigurationDisposable =
-      vscode.workspace.onDidChangeConfiguration(e => {
+    onDidChangeConfigurationDisposable = workspace.onDidChangeConfiguration(
+      e => {
         const fired = new Set()
         // oxlint-disable-next-line socket/prefer-cached-for-loop -- iterating a Map's keys iterator.
         for (const section of watchers.keys()) {
@@ -49,11 +49,11 @@ export function activate(context: vscode.ExtensionContext) {
             }
           }
         }
-      })
+      },
+    )
     context.subscriptions.push(onDidChangeConfigurationDisposable)
   }
-  let onDidChangeConfigurationDisposable: vscode.Disposable | undefined =
-    undefined
+  let onDidChangeConfigurationDisposable: Disposable | undefined = undefined
   function getValuesForListener(listener: Listener) {
     return getConfigValues(listener.sections)
   }
@@ -67,13 +67,18 @@ export function activate(context: vscode.ExtensionContext) {
   function getConfigValues<RESULTS extends unknown[]>(
     sections: string[],
   ): RESULTS {
-    const root = vscode.workspace.getConfiguration()
+    const root = workspace.getConfiguration()
     return sections.map(section => {
       return root.get(section)
     }) as RESULTS
   }
   return {
     __proto__: null,
+    getOrgSlug() {
+      return workspace
+        .getConfiguration()
+        .get<unknown>('socket-security.orgSlug')
+    },
     getConfigValues,
     onDependentConfig(sections: string[], fn: Callback) {
       const listener: Listener = {
