@@ -1,0 +1,81 @@
+name: 'ci: gates'
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  group: ci-gates-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+jobs:
+  check:
+    name: Check
+    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        shell: bash
+        env:
+          CHECKOUT_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init --quiet
+          git config --local core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth="$(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\r\n')"
+          printf '::add-mask::%s\n' "$auth"
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git fetch --quiet --tags origin \
+            '+refs/heads/*:refs/remotes/origin/*' "$GITHUB_SHA"
+          git checkout --quiet --detach "$GITHUB_SHA"
+      - uses: ./.github/actions/repo/setup
+      - name: Check proposed commits
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/repo/check-changes.mts range "$BASE" "$HEAD"
+      - run: pnpm run check
+      - name: Package extension
+        run: pnpm run package-for-vscode --out "$RUNNER_TEMP/extension.vsix"
+  test:
+    name: Test (${{ matrix.os }})
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    timeout-minutes: 30
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        shell: bash
+        env:
+          CHECKOUT_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init --quiet
+          git config --local core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth="$(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\r\n')"
+          printf '::add-mask::%s\n' "$auth"
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git fetch --quiet --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout --quiet --detach "$GITHUB_SHA"
+      - uses: ./.github/actions/repo/setup
+      - name: Build extension
+        run: |
+          pnpm run build
+          test -s out/main.cjs
+      - name: Run unit tests
+        run: |
+          pnpm test --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/unit-tests.json"
+          node --input-type=module -e "import fs from 'node:fs'; const report = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + '/unit-tests.json')); if (!report.success || !report.numPassedTests) process.exit(1)"

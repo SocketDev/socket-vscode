@@ -1,0 +1,32 @@
+name: Weekly fuzz tests
+on:
+  schedule:
+    - cron: '0 5 * * 0'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fuzz:
+    timeout-minutes: 60
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        shell: bash
+        env:
+          CHECKOUT_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init --quiet
+          git config --local core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth="$(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\r\n')"
+          printf '::add-mask::%s\n' "$auth"
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git fetch --quiet --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout --quiet --detach "$GITHUB_SHA"
+      - uses: ./.github/actions/repo/setup
+      - run: pnpm run test:fuzz
+        env:
+          FUZZ_TIME_MS: "300000"

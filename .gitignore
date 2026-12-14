@@ -1,0 +1,12 @@
+out/
+.DS_Store
+*.log
+node_modules/
+*.vsix
+coverage/
+.vscode-test/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+.vitiate-corpus/

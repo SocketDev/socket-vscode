@@ -1,0 +1,10 @@
+{
+  "name": "local-json-wasm",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./json-wasm-sync.mts",
+  "exports": {
+    ".": "./json-wasm-sync.mts"
+  }
+}

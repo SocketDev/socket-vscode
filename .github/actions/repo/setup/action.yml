@@ -1,0 +1,19 @@
+name: Install extension dependencies
+description: Install the repository Node and pnpm versions and frozen dependencies.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: node scripts/ci/setup-node.mjs
+    - shell: bash
+      run: |
+        cd "$GITHUB_ACTION_PATH"
+        npm ci --ignore-scripts --no-audit --no-fund
+        (cd node_modules/pnpm && node install.js)
+        # pnpm now points to .exe files. Refresh the shims npm created before setup.
+        if [[ "$RUNNER_OS" == Windows ]]; then
+          npm rebuild --ignore-scripts pnpm
+        fi
+        node expose-pnpm.mjs
+    - shell: bash
+      run: pnpm install --frozen-lockfile
