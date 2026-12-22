@@ -1,9 +1,15 @@
+import os
+import sys
+
+# `-c` puts the cwd on sys.path; `-P` drops it but needs Python 3.11+.
+cwd = os.path.normcase(os.path.realpath(os.getcwd()))
+sys.path[:] = [
+    p for p in sys.path if p and os.path.normcase(os.path.realpath(p)) != cwd
+]
 
 import ast
 import io
 import json
-import os
-import sys
 import token
 import tokenize
 
@@ -14,6 +20,7 @@ import tokenize
 # UnboundLocalError and the resolver silently falls through.
 try:
     import importlib
+    import importlib.machinery
     import importlib.util
 except ImportError:
     importlib = None
@@ -43,9 +50,11 @@ src = sys.stdin.read()
 src_lines = src.split(u'\\n')
 
 def ImportReference(name, start_line, start_col, end_line, end_col):
+    top_pkg = name.split(".")[0] if name else name
     return {
-        "name": find_distribution_for_module(name),
-        "is_builtin": (name in stdlib_modules) or (name in builtin_modules),
+        "name": top_pkg,
+        "distribution": find_distribution_for_module(name),
+        "is_builtin": (top_pkg in stdlib_modules) or (top_pkg in builtin_modules),
         "range": {
             "start": {"line": start_line, "character": start_col},
             "end": {"line": end_line, "character": end_col}
@@ -56,23 +65,89 @@ xrefs = []
 pending_xref = None
 
 
-# Locate a module on disk without running it. Both branches resolve through the
-# import system's finders, which read metadata only — the module body never
-# executes, so scanning a file that imports a hostile package cannot run it.
-def get_module_file_path(module_name):
-    # Preferred: Python 3.4+
+def declares_namespace(origin):
+    # Read common legacy declarations without running a package initializer.
+    if (not origin or os.path.basename(origin) != "__init__.py"
+            or not os.path.isfile(origin)):
+        return False
+    limit = 64 * 1024
     try:
-        if importlib is not None:
-            spec = importlib.util.find_spec(module_name)
-            if spec and spec.origin:
-                return spec.origin
-    except Exception:
+        with open(origin, "rb") as init:
+            source = init.read(limit + 1)
+        if len(source) > limit:
+            return False
+        for stmt in ast.parse(source).body:
+            call = getattr(stmt, "value", None)
+            if not isinstance(call, ast.Call):
+                continue
+            name = getattr(call.func, "attr", None) or getattr(call.func, "id", None)
+            if isinstance(call.func, ast.Attribute):
+                owner = call.func.value
+                if (isinstance(owner, ast.Call) and getattr(owner.func, "id", None) == "__import__"
+                        and owner.args):
+                    module = getattr(owner.args[0], "value", None)
+                else:
+                    module = getattr(owner, "id", None)
+                if (module, name) not in (("pkgutil", "extend_path"),
+                                          ("pkg_resources", "declare_namespace")):
+                    continue
+            args = [getattr(arg, "id", None) for arg in call.args]
+            if name == "declare_namespace" and args == ["__name__"]:
+                return True
+            if (name == "extend_path" and args == ["__path__", "__name__"]
+                    and isinstance(stmt, ast.Assign)
+                    and any(getattr(t, "id", None) == "__path__" for t in stmt.targets)):
+                return True
+    except (OSError, SyntaxError, ValueError, RecursionError):
         pass
+    return False
 
-    # Fallback for Python 2.7+
+
+def package_locations(spec, parents):
+    locations = list(spec.submodule_search_locations)
+    if not spec.origin:
+        return locations
+    # A legacy package may also have children in another library directory.
+    # Only look at sibling portions of this package within its parent paths.
+    leaf = spec.name.rsplit(".", 1)[-1]
+    if not leaf.isidentifier():
+        return locations
+    others = []
+    for parent in parents:
+        candidate = os.path.join(parent, leaf)
+        if candidate not in locations and os.path.isdir(candidate):
+            others.append(candidate)
+    if others and declares_namespace(spec.origin):
+        locations.extend(others)
+    return locations
+
+
+# find_spec on a dotted name executes the parent packages; PathFinder with an
+# explicit path only reads the filesystem.
+def get_module_file_path(module_name):
+    parts = module_name.split(".")
+    if importlib is not None:
+        try:
+            spec = importlib.util.find_spec(parts[0])
+            found = spec
+            parents = sys.path
+            for part in parts[1:]:
+                if spec is None or not spec.submodule_search_locations:
+                    break
+                parents = package_locations(spec, parents)
+                # The parent directories already scope this lookup. A dotted
+                # name makes Python look up a namespace parent in sys.modules,
+                # but the finder deliberately never imports that parent.
+                spec = importlib.machinery.PathFinder.find_spec(part, parents)
+                if spec is not None:
+                    found = spec
+            return found.origin if found else None
+        except Exception:
+            return None
+
     try:
         if pkgutil is not None:
-            loader = pkgutil.get_loader(module_name)
+            loader = pkgutil.get_loader(parts[0])
             if loader:
                 try:
                     return loader.get_filename()
@@ -86,15 +161,15 @@ def get_module_file_path(module_name):
 
 
 def find_distribution_for_module(module_name):
-    # Step 1: Dynamically import the module
+    # Step 1: Locate the module without importing it
     try:
         mod_path = get_module_file_path(module_name)
         if not mod_path:
-            return module_name
+            return None
     except ImportError:
-        return module_name
+        return None
     except Exception:
-        return module_name
+        return None
 
     # Step 2: Try importlib.metadata (Python 3.8+)
     metadata = None
@@ -112,12 +187,20 @@ def find_distribution_for_module(module_name):
 
     if metadata is not None:
         try:
+            # RECORD uses forward slashes even on Windows. Compare the
+            # installed paths, not a filename shared by unrelated packages.
+            origin = os.path.normcase(os.path.abspath(mod_path))
             for dist in metadata.distributions():
                 try:
-                    if any(str(file) in mod_path for file in getattr(dist, 'files', []) or []):
-                        return dist.metadata['Name']
+                    for file in dist.files or ():
+                        if not origin.endswith(os.path.normcase(str(file))):
+                            continue
+                        installed = os.path.abspath(str(dist.locate_file(file)))
+                        if os.path.normcase(installed) == origin:
+                            return dist.metadata['Name']
                 except Exception:
                     continue
+            return None
         except Exception:
             pass  # Be safe around possibly buggy metadata
 
@@ -130,7 +213,7 @@ def find_distribution_for_module(module_name):
     except ImportError:
         pass
 
-    return module_name
+    return None
 
 def set_loc(node):
     save_pending_xref(node.lineno - 1, node.col_offset - 1)
@@ -323,6 +406,8 @@ class ImportFinder(ast.NodeVisitor):
     def visit_ImportFrom(self, impt):
         global xrefs, pending_xref
         set_loc(impt)
+        if impt.level:
+            return
         has_end = hasattr(impt, 'end_lineno') and hasattr(impt, 'end_col_offset')
         if has_end and impt.end_lineno is not None and impt.end_col_offset is not None:
             xrefs.append(ImportReference(impt.module,
@@ -433,10 +518,12 @@ except Exception:
 
 remapped_xrefs = []
 for xref in xrefs:
-    print(xref, file=sys.stderr)
-    top_pkg = xref["name"].split(".")[0]
-    for name in namemap.get(top_pkg, [top_pkg]):
-        print(f"Remapping {xref['name']} to {name}", file=sys.stderr)
+    # A distribution name can contain dots. Only map the import's top-level
+    # package when no distribution claimed the exact file.
+    distribution = xref.pop("distribution")
+    top_pkg = xref["name"]
+    names = [distribution] if distribution else namemap.get(top_pkg, [top_pkg])
+    for name in names:
         copied_xref = dict(xref)
         copied_xref["name"] = name
         remapped_xrefs.append(copied_xref)
