@@ -1,24 +1,35 @@
-# Development
+# Build the VS Code extension
 
-Install dependencies and start the development build:
+Use the Node.js version in [`.node-version`](../.node-version).
+Install `pnpm` 12.23.0 or newer. Then run this command.
 
-```sh
+```shell
 pnpm install
-pnpm watch
 ```
 
-In Chrome, open `chrome://extensions/`, enable developer mode, select **Load
-unpacked**, and choose the generated `dist/` directory. After edits, the watch
-process rebuilds the extension; reload it from the extensions page.
+## Run in VS Code
 
-## Build and package
+Open the repo in VS Code. Press `F5` to build and open a test window.
+Open a project in that window. Hover over a package in `package.json` to
+check its score.
 
-Run `pnpm build` to produce the extension build. For browser store packaging,
-use the release workflow maintained by the repository. Confirm the generated
-manifest and assets in `dist/` before loading an unpacked build.
+Run `pnpm run watch` to build as you edit. Reload the test window after a build.
+Run `pnpm run build:prod` to make a release build.
 
-## Manual browser check
+## Test and pack
 
-Open a supported registry package page to exercise link enhancement, popovers,
-and PURL matching. See the [extension guide](extension.md) for supported page
-data and permission details.
+Run the unit tests.
+
+```shell
+pnpm test
+```
+
+Build a `.vsix` file and test it in a fresh VS Code window.
+
+```shell
+pnpm run package-for-vscode --out socket-security.vsix
+pnpm run test:extension --vsix socket-security.vsix
+```
+
+The test checks that Socket starts, offers sign-in, and can open a JavaScript
+file. If VS Code's `code` command is not on `PATH`, pass `--code <path>`.
